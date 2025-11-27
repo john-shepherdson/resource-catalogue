@@ -27,6 +27,7 @@ import gr.uoa.di.madgik.registry.service.SearchService;
 import gr.uoa.di.madgik.resourcecatalogue.domain.*;
 import gr.uoa.di.madgik.resourcecatalogue.exceptions.CatalogueResourceNotFoundException;
 import gr.uoa.di.madgik.resourcecatalogue.service.*;
+import gr.uoa.di.madgik.catalogue.service.GenericResourceService;
 import gr.uoa.di.madgik.resourcecatalogue.utils.*;
 import gr.uoa.di.madgik.resourcecatalogue.validators.FieldValidator;
 import jakarta.validation.constraints.NotNull;
@@ -40,6 +41,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.security.authentication.InsufficientAuthenticationException;
 import org.springframework.security.core.Authentication;
 
+import java.lang.reflect.InvocationTargetException;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.util.*;
@@ -67,7 +69,7 @@ public class TrainingResourceManager extends ResourceCatalogueManager<TrainingRe
     private final PublicMonitoringService publicMonitoringManager;
     private final MigrationService migrationService;
     private final ProviderResourcesCommonMethods commonMethods;
-    private final GenericManager genericManager;
+    private final GenericResourceService genericManager;
     private final RelationshipValidator relationshipValidator;
     @Autowired
     private FacetLabelService facetLabelService;
@@ -95,7 +97,7 @@ public class TrainingResourceManager extends ResourceCatalogueManager<TrainingRe
                                    PublicMonitoringService publicMonitoringManager,
                                    SynchronizerService<TrainingResource> synchronizerService,
                                    @Lazy ProviderResourcesCommonMethods commonMethods,
-                                   GenericManager genericManager,
+                                   GenericResourceService genericManager,
                                    @Lazy MigrationService migrationService,
                                    @Lazy RelationshipValidator relationshipValidator) {
         super(TrainingResourceBundle.class);
@@ -194,7 +196,8 @@ public class TrainingResourceManager extends ResourceCatalogueManager<TrainingRe
         logger.info("Adding Training Resource: {}", trainingResourceBundle);
         TrainingResourceBundle ret;
 
-        ret = super.add(trainingResourceBundle, auth);
+//        ret = super.add(trainingResourceBundle, auth);
+        ret = genericManager.add(getResourceTypeName(), trainingResourceBundle);
 
         synchronizerService.syncAdd(ret.getTrainingResource());
 
@@ -210,83 +213,95 @@ public class TrainingResourceManager extends ResourceCatalogueManager<TrainingRe
     public TrainingResourceBundle update(TrainingResourceBundle trainingResourceBundle, String catalogueId, String comment, Authentication auth) {
 
         TrainingResourceBundle ret = ObjectUtils.clone(trainingResourceBundle);
-        TrainingResourceBundle existingTrainingResource;
-        existingTrainingResource = get(ret.getTrainingResource().getId(), ret.getTrainingResource().getCatalogueId(), false);
-        if (ret.getTrainingResource().equals(existingTrainingResource.getTrainingResource())) {
-            return ret;
+
+        try {
+//            trainingResourceBundle.getPayload().setCatalogueId("eosc");
+            ret = genericManager.update(getResourceTypeName(), trainingResourceBundle.getId(), trainingResourceBundle);
+        } catch (NoSuchFieldException e) {
+            throw new RuntimeException(e);
+        } catch (InvocationTargetException e) {
+            throw new RuntimeException(e);
+        } catch (NoSuchMethodException e) {
+            throw new RuntimeException(e);
         }
 
-        if (catalogueId == null || catalogueId.isEmpty()) {
-            ret.getTrainingResource().setCatalogueId(this.catalogueId);
-        } else {
-            commonMethods.checkCatalogueIdConsistency(ret, catalogueId);
-        }
-        relationshipValidator.checkRelatedResourceIDsConsistency(ret);
-
-        logger.trace("Attempting to update the Training Resource with id '{}' of the Catalogue '{}'",
-                ret.getTrainingResource().getId(), ret.getTrainingResource().getCatalogueId());
-        validateTrainingResource(ret);
-
-        ProviderBundle providerBundle = providerService.get(ret.getTrainingResource().getCatalogueId(),
-                ret.getTrainingResource().getResourceOrganisation(), auth);
-
-        // block Public Training Resource update
-        if (existingTrainingResource.getMetadata().isPublished()) {
-            throw new ResourceException("You cannot directly update a Public Training Resource", HttpStatus.FORBIDDEN);
-        }
-
-        // update existing TrainingResource Metadata, Identifiers, MigrationStatus
-        ret.setMetadata(Metadata.updateMetadata(existingTrainingResource.getMetadata(), AuthenticationInfo.getFullName(auth)));
-        ret.setIdentifiers(existingTrainingResource.getIdentifiers());
-        ret.setMigrationStatus(existingTrainingResource.getMigrationStatus());
-
-        List<LoggingInfo> loggingInfoList = commonMethods.returnLoggingInfoListAndCreateRegistrationInfoIfEmpty(existingTrainingResource, auth);
-        LoggingInfo loggingInfo = commonMethods.createLoggingInfo(auth, LoggingInfo.Types.UPDATE.getKey(),
-                LoggingInfo.ActionType.UPDATED.getKey(), comment);
-        loggingInfoList.add(loggingInfo);
-        ret.setLoggingInfo(loggingInfoList);
-
-        // latestLoggingInfo
-        ret.setLatestUpdateInfo(loggingInfo);
-        ret.setLatestOnboardingInfo(commonMethods.setLatestLoggingInfo(loggingInfoList, LoggingInfo.Types.ONBOARD.getKey()));
-        ret.setLatestAuditInfo(commonMethods.setLatestLoggingInfo(loggingInfoList, LoggingInfo.Types.AUDIT.getKey()));
-
-        // set active/status
-        ret.setActive(existingTrainingResource.isActive());
-        ret.setStatus(existingTrainingResource.getStatus());
-        ret.setSuspended(existingTrainingResource.isSuspended());
-        ret.setAuditState(commonMethods.determineAuditState(ret.getLoggingInfo()));
-
-        // if Resource's status = "rejected resource", update to "pending resource" & Provider templateStatus to "pending template"
-        if (existingTrainingResource.getStatus().equals(vocabularyService.get("rejected resource").getId())) {
-            if (providerBundle.getTemplateStatus().equals(vocabularyService.get("rejected template").getId())) {
-                ret.setStatus(vocabularyService.get("pending resource").getId());
-                ret.setActive(false);
-                providerBundle.setTemplateStatus(vocabularyService.get("pending template").getId());
-                providerService.update(providerBundle, null, auth);
-            }
-        }
-
-        // block catalogueId updates from Provider Admins
-        if (!securityService.hasRole(auth, "ROLE_ADMIN")) {
-            if (!existingTrainingResource.getTrainingResource().getCatalogueId().equals(ret.getTrainingResource().getCatalogueId())) {
-                throw new ResourceException("You cannot change catalogueId", HttpStatus.FORBIDDEN);
-            }
-        }
-
-        logger.info("Updating Training Resource: {}", ret);
-        ret = super.update(ret, auth);
-
-        synchronizerService.syncUpdate(ret.getTrainingResource());
-
-        // send notification emails to Portal Admins
-        if (ret.getLatestAuditInfo() != null && ret.getLatestUpdateInfo() != null) {
-            long latestAudit = Long.parseLong(ret.getLatestAuditInfo().getDate());
-            long latestUpdate = Long.parseLong(ret.getLatestUpdateInfo().getDate());
-            if (latestAudit < latestUpdate && ret.getLatestAuditInfo().getActionType().equals(LoggingInfo.ActionType.INVALID.getKey())) {
-                registrationMailService.notifyPortalAdminsForInvalidTrainingResourceUpdate(ret);
-            }
-        }
+//        TrainingResourceBundle existingTrainingResource;
+//        existingTrainingResource = get(ret.getTrainingResource().getId(), ret.getTrainingResource().getCatalogueId(), false);
+//        if (ret.getTrainingResource().equals(existingTrainingResource.getTrainingResource())) {
+//            return ret;
+//        }
+//
+//        if (catalogueId == null || catalogueId.isEmpty()) {
+//            ret.getTrainingResource().setCatalogueId(this.catalogueId);
+//        } else {
+//            commonMethods.checkCatalogueIdConsistency(ret, catalogueId);
+//        }
+//        relationshipValidator.checkRelatedResourceIDsConsistency(ret);
+//
+//        logger.trace("Attempting to update the Training Resource with id '{}' of the Catalogue '{}'",
+//                ret.getTrainingResource().getId(), ret.getTrainingResource().getCatalogueId());
+//        validateTrainingResource(ret);
+//
+//        ProviderBundle providerBundle = providerService.get(ret.getTrainingResource().getCatalogueId(),
+//                ret.getTrainingResource().getResourceOrganisation(), auth);
+//
+//        // block Public Training Resource update
+//        if (existingTrainingResource.getMetadata().isPublished()) {
+//            throw new ResourceException("You cannot directly update a Public Training Resource", HttpStatus.FORBIDDEN);
+//        }
+//
+//        // update existing TrainingResource Metadata, Identifiers, MigrationStatus
+//        ret.setMetadata(Metadata.updateMetadata(existingTrainingResource.getMetadata(), AuthenticationInfo.getFullName(auth)));
+//        ret.setIdentifiers(existingTrainingResource.getIdentifiers());
+//        ret.setMigrationStatus(existingTrainingResource.getMigrationStatus());
+//
+//        List<LoggingInfo> loggingInfoList = commonMethods.returnLoggingInfoListAndCreateRegistrationInfoIfEmpty(existingTrainingResource, auth);
+//        LoggingInfo loggingInfo = commonMethods.createLoggingInfo(auth, LoggingInfo.Types.UPDATE.getKey(),
+//                LoggingInfo.ActionType.UPDATED.getKey(), comment);
+//        loggingInfoList.add(loggingInfo);
+//        ret.setLoggingInfo(loggingInfoList);
+//
+//        // latestLoggingInfo
+//        ret.setLatestUpdateInfo(loggingInfo);
+//        ret.setLatestOnboardingInfo(commonMethods.setLatestLoggingInfo(loggingInfoList, LoggingInfo.Types.ONBOARD.getKey()));
+//        ret.setLatestAuditInfo(commonMethods.setLatestLoggingInfo(loggingInfoList, LoggingInfo.Types.AUDIT.getKey()));
+//
+//        // set active/status
+//        ret.setActive(existingTrainingResource.isActive());
+//        ret.setStatus(existingTrainingResource.getStatus());
+//        ret.setSuspended(existingTrainingResource.isSuspended());
+//        ret.setAuditState(commonMethods.determineAuditState(ret.getLoggingInfo()));
+//
+//        // if Resource's status = "rejected resource", update to "pending resource" & Provider templateStatus to "pending template"
+//        if (existingTrainingResource.getStatus().equals(vocabularyService.get("rejected resource").getId())) {
+//            if (providerBundle.getTemplateStatus().equals(vocabularyService.get("rejected template").getId())) {
+//                ret.setStatus(vocabularyService.get("pending resource").getId());
+//                ret.setActive(false);
+//                providerBundle.setTemplateStatus(vocabularyService.get("pending template").getId());
+//                providerService.update(providerBundle, null, auth);
+//            }
+//        }
+//
+//        // block catalogueId updates from Provider Admins
+//        if (!securityService.hasRole(auth, "ROLE_ADMIN")) {
+//            if (!existingTrainingResource.getTrainingResource().getCatalogueId().equals(ret.getTrainingResource().getCatalogueId())) {
+//                throw new ResourceException("You cannot change catalogueId", HttpStatus.FORBIDDEN);
+//            }
+//        }
+//
+//        logger.info("Updating Training Resource: {}", ret);
+//        ret = super.update(ret, auth);
+//
+//        synchronizerService.syncUpdate(ret.getTrainingResource());
+//
+//        // send notification emails to Portal Admins
+//        if (ret.getLatestAuditInfo() != null && ret.getLatestUpdateInfo() != null) {
+//            long latestAudit = Long.parseLong(ret.getLatestAuditInfo().getDate());
+//            long latestUpdate = Long.parseLong(ret.getLatestUpdateInfo().getDate());
+//            if (latestAudit < latestUpdate && ret.getLatestAuditInfo().getActionType().equals(LoggingInfo.ActionType.INVALID.getKey())) {
+//                registrationMailService.notifyPortalAdminsForInvalidTrainingResourceUpdate(ret);
+//            }
+//        }
 
         return ret;
     }
@@ -614,7 +629,6 @@ public class TrainingResourceManager extends ResourceCatalogueManager<TrainingRe
     public Browsing<TrainingResourceBundle> getAll(FacetFilter ff, Authentication auth) {
         updateFacetFilterConsideringTheAuthorization(ff, auth);
 
-        ff.setBrowseBy(genericManager.getBrowseBy(getResourceTypeName()));
         ff.setResourceType(getResourceTypeName());
         Browsing<TrainingResourceBundle> resources;
         resources = getResults(ff);
@@ -639,18 +653,12 @@ public class TrainingResourceManager extends ResourceCatalogueManager<TrainingRe
     protected Browsing<TrainingResourceBundle> getResults(FacetFilter filter) {
         Browsing<TrainingResourceBundle> browsing;
         filter.setResourceType(getResourceTypeName());
-        browsing = convertToBrowsingEIC(searchService.search(filter));
+        browsing = genericManager.getResults(filter);
 
         return browsing;
     }
 
-    private Browsing<TrainingResourceBundle> convertToBrowsingEIC(@NotNull Paging<Resource> paging) {
-        List<TrainingResourceBundle> results = paging.getResults()
-                .stream()
-                .map(res -> parserPool.deserialize(res, typeParameterClass))
-                .collect(Collectors.toList());
-        return new Browsing<>(paging, results, genericManager.getLabels(getResourceTypeName()));
-    }
+
 
     @Override
     public Paging<TrainingResourceBundle> getRandomResources(FacetFilter ff, String auditingInterval, Authentication auth) {

@@ -466,19 +466,19 @@ public class ProviderManagementAspect {
 
     @Async
     public void updateTrainingResourceProviderStates(TrainingResourceBundle trainingResourceBundle) {
-        if (trainingResourceBundle.getTrainingResource().getCatalogueId().equals(catalogueId)) {
-            try {
-                ProviderBundle providerBundle = providerService.get(trainingResourceBundle.getTrainingResource().getResourceOrganisation(),
-                        trainingResourceBundle.getTrainingResource().getCatalogueId(), false);
-                if (providerBundle.getTemplateStatus().equals("no template status") || providerBundle.getTemplateStatus().equals("rejected template")) {
-                    logger.debug("Updating state of Provider with id '{}' : '{}' --> to '{}'",
-                            trainingResourceBundle.getTrainingResource().getResourceOrganisation(), providerBundle.getTemplateStatus(), "pending template");
-                    trainingResourceService.verify(trainingResourceBundle.getTrainingResource().getId(), "pending resource", false, securityService.getAdminAccess());
-                }
-            } catch (RuntimeException e) {
-                logger.error(e.getMessage(), e);
-            }
-        }
+//        if (trainingResourceBundle.getTrainingResource().getCatalogueId().equals(catalogueId)) {
+//            try {
+//                ProviderBundle providerBundle = providerService.get(trainingResourceBundle.getTrainingResource().getResourceOrganisation(),
+//                        trainingResourceBundle.getTrainingResource().getCatalogueId(), false);
+//                if (providerBundle.getTemplateStatus().equals("no template status") || providerBundle.getTemplateStatus().equals("rejected template")) {
+//                    logger.debug("Updating state of Provider with id '{}' : '{}' --> to '{}'",
+//                            trainingResourceBundle.getTrainingResource().getResourceOrganisation(), providerBundle.getTemplateStatus(), "pending template");
+//                    trainingResourceService.verify(trainingResourceBundle.getTrainingResource().getId(), "pending resource", false, securityService.getAdminAccess());
+//                }
+//            } catch (RuntimeException e) {
+//                logger.error(e.getMessage(), e);
+//            }
+//        }
     }
 
     @Async
