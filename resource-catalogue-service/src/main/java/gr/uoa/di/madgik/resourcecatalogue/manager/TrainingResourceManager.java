@@ -225,6 +225,7 @@ public class TrainingResourceManager extends ResourceCatalogueManager<TrainingRe
             throw new RuntimeException(e);
         }
 
+
 //        TrainingResourceBundle existingTrainingResource;
 //        existingTrainingResource = get(ret.getTrainingResource().getId(), ret.getTrainingResource().getCatalogueId(), false);
 //        if (ret.getTrainingResource().equals(existingTrainingResource.getTrainingResource())) {
